@@ -285,7 +285,7 @@ if ($settings.VICTORY_MNK -eq '1' -and -not $settings.VICTORY_MNK_BINDINGS) {
         New-Item -ItemType Directory -Force -Path $mnkHome | Out-Null
         Copy-Item -LiteralPath (Join-Path $repo 'bindings.ini') -Destination $bindings -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath $bindings) {
+    if (Test-Path -LiteralPath $bindings -PathType Leaf) {
         $settings.VICTORY_MNK_BINDINGS = $bindings
         Write-Host "mouse/keyboard on: keys and sensitivity in $bindings"
     }
