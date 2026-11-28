@@ -23,6 +23,8 @@ const ALLOWED_NAMES: &[&str] = &[
     ".editorconfig",
     ".victory-root",
     "pre-commit",
+    // The mouse and keyboard defaults that apps/victory/src/play.rs includes.
+    "bindings.ini",
     "LICENSE",
     "LICENSE-MIT",
     "LICENSE-APACHE",
