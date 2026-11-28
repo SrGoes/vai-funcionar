@@ -262,7 +262,8 @@ thread_local! {
 
 /// The pipelines this thread makes while the guard lives have static
 /// samplers (`samplers`): they are made, never loaded from or stored in the
-/// library, unless `VICTORY_LIBRARY_STATIC_SAMPLERS=1`.
+/// library, unless `VICTORY_LIBRARY_STATIC_SAMPLERS=1` or the samplers are
+/// made in one order (below).
 ///
 /// Why: the card's driver (NVIDIA, 4070 SUPER) keeps static samplers in a
 /// table of its own and puts their places in that table into the compiled
@@ -282,8 +283,20 @@ thread_local! {
 /// shortcut: they are compiled every run (the driver's own cache on disk
 /// makes that quick); a fixed order of static samplers made before any
 /// pipeline would let the library keep them again.
+///
+/// That order is `samplers::prime` (on unless `VICTORY_SAMPLER_ORDER=0`), so
+/// the library keeps them while it is on. Without it, 16 GB of RAM: ~1,600
+/// pipelines made again on every start, 1,165 waiting at once, the opening
+/// at 2 to 3.6 frames a second for 3 minutes (2026-11-28, RTX 5060).
 pub(crate) fn with_static_samplers(samplers: bool) -> StaticSamplers {
-    StaticSamplers(STATIC_SAMPLERS.replace(samplers && !static_samplers_kept()))
+    let skip = skips_library(samplers, static_samplers_kept(), super::samplers::in_one_order());
+    StaticSamplers(STATIC_SAMPLERS.replace(skip))
+}
+
+/// Whether a pipeline skips the library: it has static samplers, nobody
+/// asked to keep them (`kept`), and they are not made in one order.
+fn skips_library(samplers: bool, kept: bool, in_one_order: bool) -> bool {
+    samplers && !kept && !in_one_order
 }
 
 /// While it lives, the pipelines this thread makes skip the library if they
@@ -864,13 +877,23 @@ mod tests {
         assert_ne!(a, name("graphics", b"root", &[b"vsp", b"s"], "state"));
     }
 
-    /// A pipeline with static samplers is made, not looked up in the library
-    /// (with or without a host); the guard gives the setting back.
+    /// Static samplers skip the library only while they are not made in one
+    /// order and nobody asked to keep them.
+    #[test]
+    fn static_samplers_in_one_order_are_kept_by_the_library() {
+        assert!(skips_library(true, false, false));
+        assert!(!skips_library(true, false, true));
+        assert!(!skips_library(true, true, false));
+        assert!(!skips_library(false, false, false));
+    }
+
+    /// A pipeline that skips the library is made, not looked up in it (with
+    /// or without a host); the guard gives the setting back.
     #[test]
     fn pipelines_with_static_samplers_skip_the_library() {
         let looked = std::cell::Cell::new(false);
         {
-            let _guard = with_static_samplers(true);
+            let _guard = StaticSamplers(STATIC_SAMPLERS.replace(true));
             let made = pipeline(
                 "with static samplers",
                 |_, _| {

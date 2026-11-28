@@ -69,6 +69,12 @@ fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_SAMPLER_ORDER").is_none_or(|v| v != "0"))
 }
 
+/// Whether every process makes the samplers in the list's order: the places
+/// a pipeline holds are then the same in every run (`library` keeps them).
+pub(crate) fn in_one_order() -> bool {
+    on()
+}
+
 /// The list is kept in `dir` (the pipelines' folder of the cache) from now on.
 pub(crate) fn use_folder(dir: PathBuf) {
     let _ = DIR.set(dir);
