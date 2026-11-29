@@ -97,6 +97,9 @@ $settings = @{
     VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
     # Pixel programs keep the console's early depth test
     VICTORY_EARLY_DEPTH = '1'
+    # 64-lane compute regions that only write shared memory split into two 32-lane waves as before 7e3d900, which
+    # asks proof for them: without this 20 more programs do not translate (225 -> 245) and their dispatches are dropped
+    VICTORY_LDS_WRITE_ONLY_OK = '1'
     # Left out: the decal heap's defragmentation (5.6 ms of GPU a frame) and the heat-haze pass (smeared blocks)
     VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
     # Pipelines the title makes are written down, so `victory warm` can make them ahead
