@@ -152,6 +152,9 @@ $settings = @{
     VICTORY_BVH_MISS = '1'; VICTORY_NAN_SCRUB = '1'
     # Pixel programs keep the console's early depth test
     VICTORY_EARLY_DEPTH = '1'
+    # 64-lane compute regions that only write shared memory split into two 32-lane waves as before 7e3d900, which
+    # asks proof for them: without this 20 more programs do not translate (225 -> 245) and their dispatches are dropped
+    VICTORY_LDS_WRITE_ONLY_OK = '1'
     # 默认跳过人脸重定位和热浪；人脸重定位的新 Wave32 路径由 PLAY_FACES_FIX 启用。
     # Left out: the face-relocation compute and the heat-haze pass
     VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
