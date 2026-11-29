@@ -690,7 +690,7 @@ impl HostPipeline {
                     let dxils: Vec<&[u8]> = stages.iter().filter_map(|(s, _)| s.translated()).map(|t| t.host.dxil.as_slice()).collect();
                     super::refused::failed("compute", shaders, &e, &dxils);
                     // SAFETY: as above.
-                    super::refused::retry(shaders, &dxils, || unsafe { host.device.CreateComputePipelineState(&desc) })?
+                    super::refused::retry(shaders, &dxils, &e, || unsafe { host.device.CreateComputePipelineState(&desc) })?
                 }
             };
             tracing::info!(?shaders, "host pipeline");
@@ -884,7 +884,7 @@ impl HostPipeline {
                     return None;
                 }
                 // SAFETY: as above.
-                super::refused::retry(shaders, &dxils, || unsafe { host.device.CreateGraphicsPipelineState(&desc) })?
+                super::refused::retry(shaders, &dxils, &e, || unsafe { host.device.CreateGraphicsPipelineState(&desc) })?
             }
         };
         tracing::info!(?shaders, "host pipeline");

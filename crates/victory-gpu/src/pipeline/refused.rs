@@ -6,7 +6,8 @@
 //!
 //! `VICTORY_SHADER_CAPS=1` (off by default): a refusal whose shaders ask for
 //! nothing the device lacks is made once more, straight from the driver
-//! without the pipeline library, and the result logged.
+//! without the pipeline library, and the result logged. A refusal for want
+//! of memory is tried again whatever the switch (`out_of_memory_waits`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
@@ -277,13 +278,41 @@ fn retried(shaders: &[std::sync::Arc<Shader>], made: &windows::core::Result<ID3D
     }
 }
 
-/// Under `VICTORY_SHADER_CAPS=1`, a refused pipeline whose shaders ask for
-/// nothing the device lacks, made once more by `create` (straight from the driver).
+/// The waits (ms) before each new try of a pipeline the driver refused for
+/// want of memory: three, longer each time, on a pipeline maker's thread; one
+/// at once anywhere else, where a wait would hold a frame.
+///
+/// Why: on a 16 GB PC (RTX 5060, 29/11) the start after a translator change
+/// made 1,500 pipelines at once with 300 MB of RAM free, and 37 compute
+/// pipelines failed with `E_OUTOFMEMORY` within a second. A refused pipeline
+/// is not asked for again, so their passes were missing for the whole run;
+/// the memory was there again moments later.
+fn out_of_memory_waits(maker_thread: bool) -> &'static [u64] {
+    if maker_thread { &[250, 1_000, 4_000] } else { &[0] }
+}
+
+/// A pipeline the driver refused (`error`) made again by `create`: after
+/// [`out_of_memory_waits`] when it was for want of memory; else, under
+/// `VICTORY_SHADER_CAPS=1`, once more when its shaders ask for nothing the
+/// device lacks (straight from the driver).
 pub(crate) fn retry(
     shaders: &[std::sync::Arc<Shader>],
     code: &[&[u8]],
-    create: impl FnOnce() -> windows::core::Result<ID3D12PipelineState>,
+    error: &windows::core::Error,
+    create: impl Fn() -> windows::core::Result<ID3D12PipelineState>,
 ) -> Option<ID3D12PipelineState> {
+    if error.code() == windows::Win32::Foundation::E_OUTOFMEMORY {
+        let maker = std::thread::current().name().is_some_and(|n| n.starts_with("victory-pipelines-"));
+        for &ms in out_of_memory_waits(maker) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            let made = create();
+            retried(shaders, &made);
+            if made.is_ok() {
+                return made.ok();
+            }
+        }
+        return None;
+    }
     if !retry_on() || !lacks(code).is_empty() {
         return None;
     }
@@ -322,5 +351,14 @@ pub(crate) fn summary(always: bool) {
             "pipeline failures: {failed} host pipelines failed ({}), {untranslated} shaders do not translate",
             if reasons.is_empty() { "none" } else { &reasons }
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn out_of_memory_waits_only_on_a_maker_thread() {
+        assert_eq!(super::out_of_memory_waits(true), &[250, 1_000, 4_000]);
+        assert_eq!(super::out_of_memory_waits(false), &[0]);
     }
 }
