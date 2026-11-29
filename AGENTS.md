@@ -1,109 +1,161 @@
-# Repository Guidelines
+## Mandato de engenharia
+Você é o responsável técnico por transformar o workspace permitido existente em um runtime experimental para Windows, priorizando GPUs NVIDIA GeForce. Trabalhe como engenheiro de desempenho, não como gerador de listas de sugestões. Sua tarefa é descobrir o que efetivamente funciona, implementar mudanças verificáveis, compilar, executar testes e iterar sobre os gargalos medidos.
 
-## Project Overview
+O norte é **jogável**: dois pisos ao mesmo tempo, não um número só. **Piso visual:** nenhum defeito que bloqueia (personagens com textura e cabelo, sem boneco preto, nada piscando ou sumindo, sem retângulos na água, sem materiais roxos ou pretos, sem glitches grandes). **Piso de desempenho:** a casa dos 20 a 30 FPS, com 30 como mínimo a alcançar. **Meta:** imagem igual à do console (texturas, shaders, iluminação, ray tracing) e 60 FPS reais, sem geração ou duplicação de quadros. 30 FPS com imagem quebrada não é jogável; imagem perfeita a 5 FPS também não. A integridade da simulação, colisões, controles, missões e legibilidade essencial nunca é negociável. A meta é experimental, não uma promessa de compatibilidade.
 
-VIctory-NVIDIA runs an Xbox Series X|S title's **own x86-64 executable natively on Windows**: no CPU emulation. The title image is mapped into our process, its console imports are bound to our implementations, its D3D12.X calls become host D3D12, and its RDNA2 shader binaries are translated to PC DXIL. This checkout is the NVIDIA fork of upstream VIctory (DLSS, DLSS frame generation, AMD FSR 3 frame generation, fork ray tracing).
+Regras do norte:
+1. Shader sem tradução é defeito a corrigir; recusar ou pular é paliativo temporário e registrado.
+2. FPS e imagem têm a mesma prioridade; ataca-se primeiro o que estiver abaixo do piso.
+3. Toda mudança é medida nos dois eixos, na mesma cena.
+4. Quando uma mudança melhora um eixo e piora o outro, procura-se a versão que mantém os dois. Se ela não existir, a mudança fica atrás de uma chave, e a decisão do padrão vai ao Bruno, caso a caso, com os dois resultados (números e imagens), nunca por um limiar automático de FPS.
 
-Rule #1, before anything else: **nothing from the game is ever committed** — no assets, no executable bytes, no disassembly, no shader dumps, no screenshots (`docs/asset-policy.md:3-15`). The repository is text-only, enforced statically by `cargo xtask policy` and at run time by `victory_core::ensure_outside_repo`.
+Os termos (jogável, defeito que bloqueia ou degrada, chave, rodada, matriz) estão definidos em `GLOSSARY.md`.
 
-## Architecture & Data Flow
+## Como rodar e medir
+- **Build:** para jogar, `cargo build --release --locked -p victory`. Para medir, `cargo build --locked --profile diag -p victory --features diagnostics`. Use o executável do perfil que acabou de compilar.
+- **Entrada:** o usuário indica a pasta do jogo em `VICTORY_GAME_DIR`, fora do repositório. Se faltar, pergunte o caminho. Não procure nem copie os arquivos do jogo.
+- **PC compartilhado:** confirme que o PC está livre antes de abrir o jogo, reiniciar ou enviar entrada. Preserve os saves antes da primeira rodada.
+- **Launcher:** no PowerShell, `& .\target\diag\victory.exe play (Join-Path $env:VICTORY_GAME_DIR 'game_scarlett_master.exe')`. Consulte `play --help` para perfil de console, DLSS e demais opções. O subcomando `play` registra as chaves efetivas e imprime o caminho do log. Para validar mouse e teclado, confira o carregamento dos bindings **e** observe movimento e mira no jogo.
+- **GeForce com RT:** confirme adaptador, RT e ausência de geração de quadros no log. Compare imagem e frametime no mesmo ponto fixo, com cache aquecido e pelo menos três rodadas alternadas por configuração. Descarte menu, carregamento e tomadas de outra cena. Registre os draws sem pipeline antes de atribuir ganho à GPU.
 
+## Onde consultar
+- **Retomar trabalho ou registrar defeito visual:** [índice das sessões](docs/agents/README.md). O índice separa estado atual de achados da árvore antiga.
+- **Triagem:** [issues do projeto](https://github.com/SrGoes/vai-funcionar/issues). Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` ou `wontfix`, conforme quem pode agir.
+- **Antes de publicar arquivos:** [política do repositório](docs/asset-policy.md). Para decisões sobre RT, consulte [o estado da implementação](docs/fork-ray-tracing.md) e confirme no código da revisão medida.
+
+## A. Protocolo de execução: medir, alterar, provar
+1. Examine árvore de arquivos, histórico Git, build system, dependências, implementação de runtime, tradução de código e shaders, APIs gráficas, streaming, áudio, entrada e serviços. Identifique o caminho real de inicialização até a apresentação de um quadro.
+2. Preserve alterações locais do usuário. Crie branch ou checkpoint não destrutivo. Não substitua módulos existentes por uma arquitetura nova sem evidência de necessidade.
+3. Reproduza a compilação atual e registre o ambiente. Se falhar, corrija primeiro a causa verificável. Não invente símbolos, offsets, formatos, interfaces ou resultados.
+4. Defina uma cena repetível, resolução, configurações, versão de driver e build. Capture o baseline antes de alterar desempenho. Separe testes com caches frios e aquecidos.
+5. Selecione o gargalo dominante, formule hipótese, faça a menor alteração útil, compile e compare. Mantenha apenas mudanças que apresentem benefício mensurável ou correção funcional demonstrável. Use flags reversíveis.
+6. Repita até atingir a meta ou demonstrar o limite real do hardware/implementação. Não encerre com uma proposta teórica quando houver trabalho permitido executável no ambiente.
+
+## B. Matriz GeForce orientada a capacidades
+Detecte o adaptador realmente selecionado, identificadores PCI, arquitetura quando identificável, driver, versão de API, VRAM, orçamento local, RAM, CPU, SIMD, armazenamento e filas disponíveis. Em notebooks híbridos, ofereça seleção explícita do adaptador e valide a escolha. Não derive capacidades apenas do nome comercial.
+
+Crie três rotas de execução, selecionadas por consultas reais:
+- LEGACY: Maxwell/Pascal e outros dispositivos tecnicamente compatíveis. Rasterização econômica, shaders simples, upscaling espacial, redução de recursos residentes; não exigir Tensor ou RT Cores.
+- GTX MODERN: Turing GTX e dispositivos sem aceleração RTX utilizável. Investigar recursos modernos de API, otimizar shaders e geometria, manter fallback espacial e rasterizado.
+- RTX: Turing RTX, Ampere, Ada, Blackwell e posteriores. Avaliar DLSS Super Resolution e recursos específicos disponíveis; RT somente se necessário à correção ou vantajoso sob o orçamento. Não presumir que todas as gerações suportem as mesmas extensões ou recursos.
+
+Perfis devem considerar também limites de memória, potência, temperatura e largura de banda observados, quando acessíveis. Uma RTX com pouca VRAM pode precisar de política de streaming mais agressiva que uma GTX com maior capacidade. Não alterar clocks, tensão, TDR ou configurações globais de segurança.
+
+## C. Observabilidade antes da otimização
+Integre marcadores por frame/pass, timestamps de GPU e CPU e logs de compilação, streaming, filas, apresentação e alocação. Use NVIDIA Nsight Graphics para investigar frames, shaders e GPU Trace quando suportado; Nsight Systems para a linha temporal CPU/GPU quando aplicável; PresentMon para métricas de apresentação e ferramentas como RenderDoc, PIX (D3D12), Tracy e ETW/WPA conforme disponibilidade. Avalie NVAPI para informações e recursos oficialmente expostos, sem torná-la requisito do runtime. Para crashes de GPU, avalie Nsight Aftermath onde suportado.
+
+Instrumente separadamente: tempo de simulação, thread principal, render thread, submissão, execução GPU por pass, espera por fences, transferências, page faults/evictions observáveis, pressão de memória, criação de PSOs, compilação de shaders e apresentação. Colete métricas de SM, ocupação, stalls, cache e throughput apenas se a ferramenta e hardware as disponibilizarem. Não invente contadores.
+
+Mantenha uma tabela de gargalos com evidência, hipótese, teste, custo previsto, custo medido e decisão. Distinga tempo de quadro de latência total; não some etapas concorrentes. Não confunda GPU ociosa com GPU lenta, nem utilização média de CPU com ausência de gargalo na thread principal.
+
+## D. Motor de decisão por sintoma
+Aplique primeiro a intervenção que corresponde à evidência:
+- GPU saturada e custo sensível à resolução: reduzir escala interna e passes de pixels.
+- GPU saturada mas custo pouco sensível à resolução: investigar geometria, compute, sombras, acesso à memória e sincronização.
+- SMs com baixa ocupação e pressão de registradores: avaliar simplificação, live ranges, variantes de shaders e tamanhos de grupos; confirmar ganho, pois ocupação máxima não implica melhor desempenho.
+- Stalls de memória/cache: melhorar localidade, formatos, coalescência quando aplicável, reduzir tráfego intermediário e amostragens redundantes.
+- CPU limitante: melhorar batching, gravação de comandos, recompilação, job system e trabalho de entidades não essenciais; não reduzir resolução como primeira medida.
+- Picos durante deslocamento: investigar streaming, descompressão, compilação tardia, upload e evictions.
+- GPU ociosa esperando CPU ou cópia: revisar dependências, filas e submissões; não inserir sincronizações globais como solução padrão.
+- Device lost, tela preta ou geometria ausente: validar recursos, layouts, barriers, shaders, descritores e lifetime antes de buscar FPS.
+
+## E. Engenharia de shaders para SMs NVIDIA
+Use a tradução existente, validando semântica, precisão, formatos e interfaces. Para Vulkan, valide SPIR-V; para D3D12, use DXIL quando adequado. Investigue disassembly e métricas de shader por ferramentas compatíveis, sem assumir que o compilador produzirá uma instrução específica.
+
+Priorize os shaders responsáveis pela maior parcela do tempo GPU. Teste redução de divergência dentro dos warps (normalmente 32 threads nas GPUs NVIDIA), acessos coerentes à memória, eliminação de trabalho morto, redução de pressão de registradores e spilling, simplificação de loops e melhor organização de dados. Em compute shaders, teste tamanhos de workgroup compatíveis com limites do dispositivo e padrões de acesso; não imponha 32 threads a todo kernel. Consulte propriedades de subgroup/wave e preserve a semântica original, especialmente quando o código de origem depender de outras larguras.
+
+Avalie FP16 somente com suporte e tolerância de precisão demonstrada. Preserve profundidade, skinning, transformações, transparência essencial e dados usados por outros passes. Reduza amostras e complexidade de materiais quando possível. Não introduza CUDA apenas por se tratar de GPU NVIDIA: compute Vulkan/D3D12 é o padrão; CUDA só deve ser considerado para tarefa isolada com benefício líquido comprovado, incluindo interop e transferências.
+
+Cache persistente deve identificar shader, opções, versão do tradutor, backend e compatibilidade do dispositivo/driver. Trate corrupção e invalidação. Compile em paralelo com limites de threads e memória; pré-aqueça PSOs críticos. Não substitua shaders essenciais por placeholders para declarar renderização funcional.
+
+## F. Backend e submissão de comandos
+Não escolha Vulkan ou D3D12 por preferência pessoal. Mantenha inicialmente o backend mais funcional; compare alternativas em cenas iguais quando ambas existirem. Evite reescrever o renderer sem demonstrar a necessidade.
+
+Vulkan: consulte versão, features e extensões reais, incluindo descriptor indexing, dynamic rendering, synchronization2, timeline semaphores, memory budget, pipeline libraries e buffer device address quando úteis. Recursos promovidos ao core devem ser habilitados pela rota apropriada. Implemente fallback real para ausência de recursos.
+
+D3D12: consulte feature levels, shader model, resource binding tiers, opções de barreiras e capacidade de filas. Investigue PSO cache, heaps de descritores, residência DXGI/D3D12 e reutilização de command allocators com fences corretas.
+
+Ambos: reutilize recursos temporários com lifetime comprovado, agrupe draw calls, evite recriação de descritores/pipelines e esperas globais. Teste async compute e filas de cópia em A/B; concorrência pode aumentar contenção em vez de melhorar desempenho. Avalie indireção, instancing e bindless apenas quando a implementação e hardware comportarem.
+
+## G. Render graph de sobrevivência
+Mapeie cada pass, entradas, saídas e consumidores. Classifique como essencial, substituível ou cosmético. Desative apenas os cosméticos comprovadamente independentes. Para passes essenciais caros, crie uma variante de baixo custo e valide imagens e jogabilidade.
+
+Investigue sombras com menor resolução/alcance, iluminação direta e ambiente simples, reflexos aproximados, cubemaps, água simplificada, menos partículas, redução de volumetria, oclusão e pós-processamento. Preserve HUD, visibilidade noturna, transparência funcional e materiais essenciais. Se a iluminação depender de ray tracing, construa fallback rasterizado somente quando houver dados e interfaces suficientes. Não assuma que desligar RT produzirá imagem correta. Em RTX, compare alternativas com RT de menor custo quando necessário. Em GTX, declare incompatibilidade se não existir alternativa funcional permitida.
+
+## H. Reconstrução de imagem e controle de resolução
+Crie uma cadeia com saída independente da resolução interna: render nativo, upscaler espacial simples, NVIDIA Image Scaling (NIS) se viável e DLSS Super Resolution nos dispositivos RTX e integrações compatíveis. Considere Streamline/NGX conforme documentação e licenças aplicáveis. Não obrigue integração proprietária para iniciar o runtime.
+
+DLSS temporal exige integração correta de motion vectors, depth, jitter, exposição, histórico e resets de câmera conforme SDK. Valide ghosting, disocclusion, estabilidade e custo do próprio upscaler. NIS é espacial e deve ser medido contra bilinear e alternativas leves. Mantenha HUD na resolução de saída quando possível. Tensor Cores não aceleram automaticamente shaders arbitrários. Frame Generation e Multi Frame Generation ficam desligados durante validação dos 60 FPS reais.
+
+Permita escalas internas experimentais equivalentes a 240p, 360p, 480p, 540p, 720p, 900p e 1080p, respeitando proporção, alinhamento e limites de cada técnica. Não force resoluções fora do intervalo aceito pelo SDK.
+
+Implemente controlador com janela de amostragem, filtragem, histerese, tempo mínimo entre ajustes e limites. Reduza escala quando a GPU estiver no caminho crítico e o pass responder à resolução. Suba qualidade lentamente quando houver folga. Evite oscilações e reset temporal contínuo. Registre cada decisão.
+
+## I. Residência de recursos e tráfego PCIe
+Trate orçamento de VRAM como variável, não capacidade fixa. Consulte orçamento por VK_EXT_memory_budget ou DXGI QueryVideoMemoryInfo quando disponíveis. Use allocator compatível com o projeto, subalocação, pools e reaproveitamento seguro. Reserve margem adaptativa para picos e recursos críticos.
+
+Priorize mipmaps e geometria próximos, visíveis e ligados a missões. Adote streaming incremental, filas de upload com orçamento por frame, staging persistente quando seguro, cópias agrupadas, reaproveitamento de render targets e eviction por prioridade/recência. Evite ciclos de expulsão e recarregamento, readbacks síncronos e cópias RAM/VRAM duplicadas. Use formatos comprimidos suportados sem corromper dados. Investigue DirectStorage/GPU decompression somente se o sistema de arquivos, formato permitido e ambiente realmente permitirem, comparando com descompressão CPU assíncrona.
+
+Para VRAM restrita, reduza primeiro mips não essenciais, distância visual e buffers temporários. Não despeje indiscriminadamente recursos na RAM ou SSD. Monitorize RAM, fragmentação, caches e paginação. Aplique pools, cache limitado, memory mapping quando adequado e descompressão sob demanda. Nenhum perfil de 2/4/6/8 GB representa garantia de execução.
+
+## J. Alimentação da GPU e streaming do mundo
+Audite o runtime e a recompilação permitida. Analise IR, chamadas indiretas, alocação de registradores, custo de dispatch e tradução repetida. Avalie LLVM, LTO, PGO e SIMD SSE/AVX/AVX2/AVX-512 conforme CPU, compilador e medições. Preserve semântica, atomics, exceções, precisão e temporização da simulação.
+
+Investigue contenção e waits na main thread, render thread, física, áudio, IA, compilação e streaming. Use job queues limitadas, batching, alocações reutilizáveis e priorização do trabalho crítico. Não force afinidade, prioridade máxima ou número de threads arbitrário.
+
+Para o mundo aberto, aplique frustum/distance/occlusion culling quando sustentado pela implementação. LOD visual não deve apagar colisões, objetivos de missão, entidades importantes ou dados de navegação. Prefetch baseado em direção/velocidade do jogador, streaming por região e atualização reduzida de elementos decorativos distantes devem ser testados durante deslocamento rápido. Densidade de tráfego, pedestres e vegetação só pode ser reduzida onde não afetar progressão, IA essencial ou scripts. Não desacelere o relógio do jogo.
+
+## K. Perfis de execução e configuração real
+Implemente um esquema versionado, parser validado e valores efetivos registrados no log. Exemplo conceitual (não pressupõe funções existentes):
+
+```toml
+[device]
+selection = "auto"
+route = "auto"
+
+[frame_budget]
+target_real_fps = 60
+adaptive = true
+frame_generation = false
+
+[graphics]
+backend = "auto"
+profile = "greenline_rescue"
+ray_tracing = "auto_safe"
+render_scale = "adaptive"
+upscaler = "auto"
+
+[residency]
+policy = "adaptive"
+upload_budget = "measured"
+
+[diagnostics]
+gpu_markers = true
+benchmark_log = true
 ```
-game executable ─► victory-loader ──► title code runs natively (x86-64)
-                   prepare/map/bind        │ imports
-                                           ▼
-                                      victory-hle ──► host Windows DLLs (HostPolicy)
-                                           │ D3D12.X
-                                           ▼
-                                      victory-gpu ──► host D3D12 (+ Streamline/DLSS, FSR 3)
-                                           │ shader bytes at pipeline creation
-                                           ▼
-                                      victory-shader ◄─► cache_dir (content-addressed)
-```
 
-- `victory run --execute` (`apps/victory/src/run.rs:106`): CPU check → `Config::load` → `streamline::Asked::from_env` → `victory_loader::prepare` (rewrites the PE: clears `FORCE_INTEGRITY`, zeroes the checksum, neuters the TLS callback and import directory) → `load` (map via `LoadLibraryExW`) → `bind_imports` → `write_sites::apply_asked` → crash reporter → `spawn_main`.
-- **Import resolution order** (`docs/architecture.md`, "Import resolution"): our `victory-hle` registry wins → host DLL if `HostPolicy` allows it → a DLL the title ships → generated stub (`--unimplemented trap` breaks and aborts, `zero` logs once and returns 0).
-- **Console objects are not COM objects.** A "pointer" the title holds is a Rust struct whose first field is a `Table<N>` of raw `extern "system"` fn pointers; `QueryInterface` goes through `object::answer` (`crates/victory-gpu/src/object.rs`). Layouts are `repr(C)` with `const _: () = assert!(size_of::<T>() == N)` checks, and fields the title's inlined code reads stay zero on purpose (`List::put`, `List::reserved`: "all zero, so every inline check fails").
-- **Shaders are translated when the title creates a pipeline**, from the bytes it passes, not from files (`docs/architecture.md:24-26`). `pipeline.rs` hashes the container (blake3) → `shader_cache` → `victory_shader::emit::translate`. Offline `victory translate`/`warm` only pre-fill the same cache.
-- Shader stages: `Container::parse` → `native_programs` (XDAT/XBCH/FSSM, zlib) → `gfx10::decode` → `ir::build` (SSA) → `structure` (removes EXEC: lane masks become per-lane booleans) → `resource::track` (descriptor → root parameter) → `io::raise` → `emit::lower` → DXIL container + optional `dxil.dll` validation.
-- Present path (`crates/victory-gpu/src/host.rs:10219`): `present_planes` → swap chain (FSR-3 / Streamline proxy / plain) → Series-S two-plane compose → `streamline::present_*` → F3 panel and F1 menu drawn onto the back buffer.
+Perfis: GREENLINE RESCUE (mínimo funcional); GTX LEAN (rasterização econômica e upscaling espacial); RTX ADAPTIVE (recursos RTX seletivos, sem geração de quadros); VRAM GUARD (pressão de memória); CUSTOM (controle individual). Perfis são políticas de seleção, não promessas de FPS. Cada opção deve possuir implementação real, validação, fallback e indicação de indisponibilidade. Configurações de sombras, reflexos, texturas, LOD, draw distance, volumetria, AA, partículas e demais efeitos devem ser ajustáveis separadamente para testes.
 
-## Key Directories
+## L. Portões de validação e entrega
+G0 — Workspace auditado, autorização e dependências identificadas, baseline reproduzível ou bloqueador explícito.
+G1 — Build funcional e testes básicos de runtime, memória, shaders e APIs.
+G2 — Inicialização estável e renderização correta, sem tela preta, objetos essenciais ausentes ou corrupção evidente.
+G3 — Controles, câmera, áudio, física, colisões, interface, veículos e progressão funcional quando disponíveis no ambiente permitido.
+G4 — Benchmark de cena controlada, com metas intermediárias de 5, 10, 15, 20, 30, 45 e 60 FPS reais. Não avançar por números simulados.
+G5 — Teste de deslocamento, área densa, transição de regiões, iluminação variável e pelo menos dez minutos contínuos de jogabilidade estável.
+G6 — Teste em diferentes gerações GeForce efetivamente disponíveis; documentar explicitamente as não testadas.
+G7 — Build Release reproduzível, scripts Windows para dependências, compilação, testes e relatórios, documentação de limitações, rollback e launcher simples, somente após estabilidade do runtime.
 
-| Path | Purpose |
-|---|---|
-| `apps/victory` | the `victory` CLI: `run`, `play`, `census`, `inspect`, `translate`, `warm`, `preload`, `replay`, `get-*` |
-| `crates/victory-core` | `Config`, `logging::init`, `ensure_outside_repo` |
-| `crates/victory-pe` | read-only PE32+/COFF import-library parsing (patching lives in the loader) |
-| `crates/victory-loader` | prepare/map/bind/start the title; TLS redirect, threads, crash reporter, Zen 2-only instruction emulation |
-| `crates/victory-hle` | console API surface, one module per DLL under `src/modules/` |
-| `crates/victory-gpu` | 117K lines, the bulk: object model + command path, and `host*`/`streamline*`/`replay*` runtime |
-| `crates/victory-shader` | 51K lines: GFX10 → PC DXIL translator |
-| `crates/victory-formats` | texture layouts, BCPack, XMA — **zero dependencies**, platform-level |
-| `crates/victory-pipeline` | `Converter` trait + content-addressed `Cache` |
-| `crates/victory-game` | the only title-specific crate (build identities, SGD5) |
-| `xtask`, `.githooks` | asset policy, git hooks |
-| `scripts/`, `*.cmd` | PowerShell/cmd launchers and vendor-SDK fetchers |
+O launcher deve expor adaptador, backend, resolução, perfis, upscaling, benchmark, logs, limpeza segura de cache, restauração e inicialização permitida. Não desperdice esforço de interface enquanto o runtime não funciona.
 
-## Development Commands
+## M. Contrato de benchmark e evidências
+Compare baseline e candidato no mesmo hardware, driver, build equivalente, cena, duração e condições. Execute no mínimo três repetições quando possível. Registre FPS de quadros novos, frametime mediano e p95/p99, 1% low com método declarado, VRAM/RAM pico, tempos de CPU/GPU, stalls, cache frio/quente, erros e qualidade funcional. Separe taxa de apresentação de taxa de renderização. Não use frame generation, duplicação, contador manipulado ou simulação desacelerada para alcançar a meta.
 
-```bash
-cargo clippy --workspace --all-targets --locked -- -D warnings      # CI gate 1
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings   # CI gate 2
-cargo test --workspace --locked                                     # CI gate 3 (no game data needed)
+Critério: média de pelo menos 60 FPS reais em cenário declarado e reproduzível, com pelo menos dez minutos sem falhas críticas e jogabilidade funcional. Reporte também piores trechos e 1% low: média de 60 FPS não garante fluidez constante. Se não alcançar, informe o resultado real e o gargalo que permanece. Exporte JSON/CSV com dados brutos e resumo comparativo. Não extrapole resultados de uma GPU para toda a família.
 
-cargo build --release --locked -p victory                           # target\release\victory.exe
-cargo build --locked --profile diag -p victory --features diagnostics   # target\diag\victory.exe
+## N. Ordem de trabalho imediata
+Comece agora pelo workspace. Localize o ponto de entrada e o caminho crítico disponível, execute os comandos de build/teste permitidos e produza o primeiro diagnóstico verificável. Se a execução for possível, obtenha baseline e implemente a intervenção de maior impacto sustentada pelos dados. Se não for, corrija o primeiro impedimento tecnicamente solucionável e valide o componente isoladamente.
 
-cargo xtask policy            # asset policy over the tree
-cargo xtask policy --staged   # what the pre-commit hook runs
-cargo xtask install-hooks     # git config core.hooksPath .githooks
-```
+Ao concluir cada ciclo, entregue: arquivos lidos/modificados; hipótese e evidência; diff resumido; comandos executados e códigos de saída; resultado de testes; comparação de FPS, frametime, RAM/VRAM (ou N/D com motivo); regressões; decisão de manter/reverter; próximo gargalo. Não declare trabalho pendente como concluído. Não invente acesso a GPU, SDK, jogo ou ferramentas ausentes. Preserve segurança do Windows e do usuário.
 
-Narrower checks while iterating: `cargo test -p victory-shader --lib`, `cargo test -p victory-gpu`, `cargo clippy -p victory-gpu --all-targets -- -D warnings`. There is **no `cargo fmt` gate** anywhere (CI, hook, docs), and the tree is far from rustfmt-clean: `cargo fmt --all -- --check` reports 3777 diff hunks, starting in `apps/victory/src/main.rs:73`. Never run `cargo fmt` here, and do not reformat lines you did not otherwise change.
-
-Running a title: `victory run <exe> --console series-s|series-x --execute`, or the launchers `scripts\play-foxhound.ps1 -Exe <exe>` (`play-nvidia.ps1` is the same script under its old name) and `PLAY_FRAMEGEN.cmd`.
-
-## Code Conventions & Common Patterns
-
-- **Module docs explain *why*, with evidence.** 231 of 238 tracked `.rs` files open with a `//!` essay citing measured runs, dates, hardware, issue numbers and upstream commits (`(VIctory upstream 0b35b7f)`, `(From fxceless/victory-fork c36971b2.)`). Keep that voice; `shortcut:` tags (170 in-tree) mark deliberate simplifications. Spelling leans British in prose (`colour` 186 vs `color` 132 occurrences, the latter mostly in API identifiers like `Target::Color`).
-- **Errors by layer.** Binaries and the pipeline use `anyhow::Result` with `.with_context(|| format!("reading {}", path.display()))`; leaf crates define `thiserror` enums (`PeError`, `PolicyError`, `ShaderError::{NotDxbc, Malformed, Isa, Unsupported}`); HLE and GPU code facing the title return **`HRESULT` `i32`** (`S_OK`, `E_NOTIMPL`) and otherwise `tracing::warn!` and degrade. A fatal GPU loss goes through `host::fail` → `tracing::error!` → `abort()` or the hook given to `on_failure`. Do not `unwrap()` on a title thread; poisoned mutexes are recovered with `.unwrap_or_else(|e| e.into_inner())` (620 uses in `victory-gpu`).
-- **Logging** is `tracing` only (`info!`/`warn!`/`debug!` with structured fields such as `hr = format_args!("{:#010x}", hr)`); title output goes to `target: "title"`. `victory_core::logging::init` reads `VICTORY_LOG`, falling back to `RUST_LOG`; the level is capped at INFO unless the `diagnostics` feature is on (`crates/victory-core/src/logging.rs:16-28`).
-- **Env switches are the configuration system.** 482 distinct `VICTORY_*` names exist (`grep -rhoE 'VICTORY_[A-Z0-9_]+' crates apps --include='*.rs' | sort -u | wc -l`), 389 in `victory-gpu` alone; there is no central registry, only the F1 menu's curated `ITEMS` (`crates/victory-gpu/src/host/menu.rs`) and the table in `docs/dlss.md`. Read them through the established helpers, never ad hoc: `toggled!("VICTORY_X")` = on unless the value is exactly `"0"`; `asked_for!("VICTORY_X")` = on only when `"1"` (`crates/victory-gpu/src/switch.rs:5-69`). Values are cached in a `OnceLock` and read **once**, so a knob cannot change mid-run except via `VICTORY_AB` or the two `live: true` menu items.
-- **No async runtime anywhere.** `std::thread::Builder` with named threads (`victory-relay`, `victory-window`, `victory-heap-sync`, `victory-pipelines-{i}`, `victory-list-{i}`), `Mutex`/`Condvar`/`mpsc`/`OnceLock`/atomics. Async-shaped console APIs are implemented on top of threads: `xasync::pending_with` spawns a thread and completes the `XOVERLAPPED` call it began.
-- **No dependency injection**: crates call each other directly (`crates/victory-hle/src/modules/d3d12x.rs` does `use victory_gpu::device;` and calls `device::create`), and process-wide state lives in `static` `OnceLock`/`Mutex`/`RwLock` (`DEVICE`, `RETIRED`, `SHADER_HEAPS`).
-- **Unsafe is pervasive and documented**: 2444 `// SAFETY:` comments for ~2461 `unsafe` blocks. `unsafe_op_in_unsafe_fn` and `unused_must_use` are **denied** workspace-wide; `undocumented_unsafe_blocks` is allowed because, as `Cargo.toml` records, eleven blocks in the fork's newer GPU code still lack a comment — do not add a twelfth.
-- **Naming**: crates `victory-*`, files single-word snake_case (`descriptor.rs`, `copystat.rs`); a module with children is either `foo.rs` + `foo/` (`host`, `pipeline`, `streamline`) or `foo/mod.rs` (`replay`, `emit`, `gfx10`, `hle`'s `modules`) — follow the directory you are in; `extern "system"` for Win32-shaped functions and `extern "C"` for CRT ones (`__p___argc`); `SCREAMING_CASE` consts; test functions as snake_case sentences without a `test_` prefix (`loads_binds_and_calls_probe`, `rejects_paths_inside_this_repo`).
-- **Adding a console import** (`crates/victory-hle/src/modules/mod.rs:3-5`): write a `pub extern "system" fn` named exactly like the import, then list it with `hle_export!(Name)` in that module's `exports` in its `module()` function; `HleModule::serves` matches DLL names, with a trailing `*` as a prefix (API sets), and ordinals resolve as `"#42"`. A new module also needs its `pub mod` line and a place in `all()`. `victory census` lists what is still missing; registering nothing is what makes an import fall through to the host, a title DLL, or a stub.
-
-## Important Files
-
-| File | Why it matters |
-|---|---|
-| `docs/architecture.md` | the authoritative 99-line overview; read it before any cross-crate change |
-| `docs/asset-policy.md`, `xtask/src/policy.rs` | what may exist in the repo — the policy source is the authority |
-| `apps/victory/src/main.rs` | the clap `Command` enum (`:198`); doc comments are the `--help` text |
-| `crates/victory-core/src/config.rs` | `Config::load`: env > `victory.toml` (`VICTORY_CONFIG`) > defaults |
-| `crates/victory-gpu/src/switch.rs` | `toggled!`/`asked_for!`, the only correct way to read a switch |
-| `crates/victory-gpu/src/host.rs` | the one host device, queue, window, submission and present path |
-| `crates/victory-shader/src/emit/mod.rs` | `translate`, `emit`, `translation_fingerprint` |
-| `victory.example.toml` | copy to `victory.toml` (git-ignored); every path must be outside the repo |
-| `.github/workflows/ci.yml` | the full definition of "green" |
-
-## Runtime/Tooling Preferences
-
-- **Rust, pinned.** `rust-toolchain.toml` pins `1.98.1` with target `x86_64-pc-windows-msvc` and components rustfmt + clippy; `rust-version = 1.88` is the declared MSRV. Workspace `resolver = "3"`, `edition = "2024"` — 2024 syntax is in use (`#[unsafe(no_mangle)]`, `unsafe extern`, let-chains).
-- **Windows-only in practice.** Nothing fails to compile elsewhere (there is no `compile_error!`), but `cfg(not(windows))` paths are stubs and CI only runs `windows-latest`. Never claim Linux support from green CI; `docs/linux-proton.md` covers cross-building with `cargo xwin` plus Proton.
-- **Cargo only; `--locked` everywhere.** Commit `Cargo.lock` with any dependency change. Note that the lockfile is hashed into `VICTORY_TRANSLATOR` (`crates/victory-gpu/build.rs:24-28`), so churning it invalidates every user's shader cache.
-- **`cargo xtask` is the repo tool** (`.cargo/config.toml` aliases it to `run --quiet --package xtask --`).
-- **Vendor SDKs are never in the tree.** `Get-NVIDIA-DLSS.cmd` (Streamline, `nvngx_dlss.dll`, `sl.interposer.dll` → `nvidia-sdk\`), `Get-AMD-FSR.cmd` (FidelityFX → `amd-sdk\`) and `victory get-d3d12` (Agility SDK → `D3D12\` beside the exe) fetch them at run time. They are not needed to build.
-- **Line endings**: `*.ps1` and `*.cmd` are CRLF, everything else LF (`.gitattributes`).
-
-## Testing & QA
-
-- Plain `cargo test` with the built-in harness: **1233 `#[test]` functions**, no tokio, criterion, proptest or snapshot tooling; mostly inline `#[cfg(test)] mod tests` beside the code, plus ten sibling `*_tests.rs` files in `crates/victory-shader/src/emit/` included as `#[cfg(all(test, windows))] mod valu_tests;`.
-- Integration tests: `crates/victory-loader/tests/{load_probe,title_dlls}.rs`, `crates/victory-hle/tests/no_dll_planting.rs`, `crates/victory-gpu/tests/replay{,_big}.rs`, `apps/victory/tests/census.rs`. `load_probe` builds `tests/fixtures/hle-probe` (a `cdylib` standalone crate, excluded from the workspace) by shelling out to `$CARGO` with its own `--target-dir`, because the outer cargo holds the lock on the main one.
-- **The suite must pass on a bare runner**: no game data, no GPU, no fixtures. Tests that need real files take paths from env vars and return early when unset; tests needing the adapter return early when `host()` is `None`, WARP ones when `WarpHarness::new()` is `None`. Never add a test that needs a title, and never commit reference data: a golden-style test pins its `(len, hash)` pairs in source (`crates/victory-shader/src/emit/bitcode.rs:1248-1257`).
-- `#[ignore]` means "needs a rig", and the reason is the runbook: `#[ignore = "benchmark"]`, `#[ignore = "a measurement, not a check"]`, `#[ignore = "wants VICTORY_RELAY=2 VICTORY_RELAY_COPY=1 and a process of its own"]`. Run them as `cargo test --release -p <crate> <name> -- --ignored --nocapture`. The only `[[bench]]` target is `cargo bench -p victory-shader` (`guard_runs`, `harness = false`, not run by CI).
-- **Coverage trap**: `cargo test --workspace` never compiles `crates/victory-gpu/tests/replay*.rs` — they are `#![cfg(all(windows, feature = "diagnostics"))]`, and CI only type-checks them in the `--all-features` clippy step. Use `cargo test -p victory-gpu --features diagnostics` when touching replay.
-- Before committing, assume `cargo xtask policy --staged` will run: a new `.bin`, `.png`, `.log` or any file over 640 KiB is refused, as is any long hex/base64 run. Allowed extensions are listed in `xtask/src/policy.rs:17-19`; the single exception in the tree is `crates/victory-formats/src/bcpack-tables.bin`, and `docs/asset-policy.md` says nothing else of that kind is accepted. A violation that lands needs a history rewrite, not a follow-up commit.
+Seu sucesso será avaliado pela funcionalidade e pelos ganhos reproduzíveis, não pelo número de tecnologias NVIDIA citadas, quantidade de código escrito ou aparência do launcher.
