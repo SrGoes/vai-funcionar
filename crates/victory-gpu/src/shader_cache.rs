@@ -91,6 +91,7 @@ fn build() -> [u8; 32] {
             "VICTORY_LDS_FIRST_INIT",
             // The translator reads it (emit/lower.rs): a run with =0 was served the hoisted translations.
             "VICTORY_LDS_INIT_HOIST",
+            "VICTORY_SAFE_SINGLE_WAVE",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
