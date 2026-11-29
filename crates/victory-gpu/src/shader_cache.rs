@@ -80,6 +80,9 @@ fn build() -> [u8; 32] {
             "VICTORY_BVH_FENCES",
             "VICTORY_BVH_BOUNDS",
             "VICTORY_BVH_MISS",
+            // VICTORY_BVH_MISS gives way while the title's builder runs (emit/intersect.rs): a run with the
+            // builder on was served the translations whose rays all miss.
+            "VICTORY_BVH_BUILDER",
             "VICTORY_NAN_SCRUB",
             "VICTORY_THREAD_TICKET",
             "VICTORY_LDS_LOOP_ATOMICS",
