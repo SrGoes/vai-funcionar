@@ -147,6 +147,9 @@ $settings = @{
     VICTORY_TEXSPK_PASS_MS = '8'; VICTORY_PASSES_HOT = '1'; VICTORY_HELPER_PRIORITY = '1'
     # Light without the title's ray tracing: an estimate of indirect light and of reflections
     VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+    # Rays miss every node while the structure builder is off: the estimate instead of garbage from unbuilt
+    # structures (blocks on glass and screens, white eyes indoors); NaN and infinity in written colours become 0
+    VICTORY_BVH_MISS = '1'; VICTORY_NAN_SCRUB = '1'
     # Pixel programs keep the console's early depth test
     VICTORY_EARLY_DEPTH = '1'
     # 默认跳过人脸重定位和热浪；人脸重定位的新 Wave32 路径由 PLAY_FACES_FIX 启用。
