@@ -11204,9 +11204,45 @@ impl HostList {
         }
         // SAFETY: our list.
         if let Err(e) = unsafe { self.list.Close() } {
+            self.close_refused(&e);
+        }
+    }
+
+    /// A list that would not close (the host refused a command recorded into
+    /// it): its frame's work in it is given up and the list closes empty, so
+    /// that one bad command costs a glitch, not the run. After the device went
+    /// or a number of refusals (`CLOSE_REFUSALS_KEPT`: the same fault again and
+    /// again is not a glitch) it ends the run as before. (Played in the
+    /// prologue after nine minutes with 13 of 14.9 GB of the card in use, on an
+    /// RTX 5060 Ti, 2026-11-29: one list refused with 0x80070057 and the run
+    /// ended there; the command was not named, the debug layer being off.
+    /// Issue #3823 of trustno1-coder/VIctory-NVIDIA tells of the same ending
+    /// after about eight minutes, a Bink movie having just begun.)
+    fn close_refused(&self, error: &windows::core::Error) {
+        const CLOSE_REFUSALS_KEPT: u64 = 1000;
+        static REFUSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let times = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
+        let host = host();
+        // SAFETY: a plain query of the device.
+        let removed = host.is_some_and(|h| unsafe { h.device.GetDeviceRemovedReason() }.is_err());
+        let said = host.and_then(|h| h.log_messages());
+        if removed || times > CLOSE_REFUSALS_KEPT {
             fail(format_args!(
-                "a host command list did not close ({e}): a command recorded into it was invalid"
+                "a host command list did not close ({error}): a command recorded into it was invalid"
             ));
+        }
+        if times.is_power_of_two() {
+            tracing::warn!(
+                %error,
+                times,
+                debug_layer = said,
+                "a host command list did not close: its work this frame is given up and it closes empty (the debug layer, VICTORY_D3D12_DEBUG=1 in a diagnostics build, names the command)"
+            );
+        }
+        self.reset();
+        // SAFETY: our list, open and empty after the reset.
+        if let Err(e) = unsafe { self.list.Close() } {
+            fail(format_args!("a host command list did not close empty either ({e})"));
         }
     }
 
