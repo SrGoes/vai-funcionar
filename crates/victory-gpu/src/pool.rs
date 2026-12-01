@@ -928,7 +928,7 @@ pub(crate) fn staging(host: &crate::host::Host, bytes: u64) -> Option<(StagingPi
                 Some((Upload(buffer, data), size))
             }
             Err((size, error)) => {
-                crate::host::Host::report_upload_error(size, &error);
+                host.report_upload_error(size, &error);
                 None
             }
         })
