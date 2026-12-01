@@ -1,5 +1,11 @@
 # Passagem de bastão
 
+## 01/12/2026 — diagnóstico de memória e perfil por thread
+
+- O diagnóstico do #19 (`ee2b8f7f`) registra só o primeiro `E_OUTOFMEMORY` de um buffer de upload ou compartilhado. No Windows, um erro injetado de 12.345 bytes gerou um único evento com os orçamentos DXGI e os contadores de memória, sem esgotar a GPU.
+- Do #56 entrou apenas o resumo por thread das amostras já capturadas (`b8488577`); os 10 testes de `timeline` passaram no Windows. O pacote de desempenho, a captura de threads adicionais e as mudanças de launcher não entraram. Para tempos por quadro, o CSV existente continua disponível em `VICTORY_BENCH_CSV`.
+- O `cargo check --release` da biblioteca passou. O Clippy com `-D warnings` acusa os mesmos cinco erros em `host/{font,menu,panel}.rs` na base `a0a94506` e no candidato. Não houve rodada de jogo nem medição de FPS ou imagem. Se a falta de memória voltar, correlacione o primeiro evento com a cena antes de mudar os limites de alocação.
+
 ## 28/11/2026 — base nova
 
 - **Base do runtime:** `858023c` incorpora os PRs #60–#63. O build Windows de diagnóstico compilou e abriu na RTX 4080. O log confirmou RT ligado, DLSS Quality, geração de quadros desligada e bindings de mouse e teclado carregados.
